@@ -1,0 +1,6 @@
+{
+  "start_greeting": "Hello, {name}! I'm your Tea Bot. Use /help to see commands.",
+  "help_text": "/start - greet and initialize\n/help - show this help"
+}
+
+

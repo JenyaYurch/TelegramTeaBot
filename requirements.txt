@@ -1,0 +1,9 @@
+python-telegram-bot>=20.0
+requests
+beautifulsoup4
+sqlalchemy
+psycopg2-binary
+APScheduler
+python-dotenv 
+sentence-transformers
+numpy 
