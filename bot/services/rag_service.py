@@ -137,18 +137,78 @@ class RAGService:
             "average_rating": None
         }
         
+        # Prefer Databricks if configured
+        if not self.config.mock_mode and self.config.is_databricks_configured:
+            try:
+                # Resolve internal user_id by telegram_id
+                rows = await self.databricks.execute_sql(
+                    """
+                    SELECT user_id
+                    FROM teabot.main.users
+                    WHERE telegram_id = :telegram_id
+                    """,
+                    params={"telegram_id": str(user_id)},
+                )
+                if not rows:
+                    return context
+                internal_user_id = rows[0]["user_id"]
+
+                orders = await self.databricks.execute_sql(
+                    """
+                    SELECT
+                        t.name,
+                        t.subcategory,
+                        o.rating,
+                        o.ordered_at
+                    FROM teabot.main.orders o
+                    LEFT JOIN teabot.main.tea_catalog t ON t.product_id = o.product_id
+                    WHERE o.user_id = :user_id
+                    ORDER BY o.ordered_at DESC
+                    LIMIT 5
+                    """,
+                    params={"user_id": internal_user_id},
+                )
+
+                favorites = await self.databricks.execute_sql(
+                    """
+                    SELECT t.subcategory, COUNT(*) AS cnt
+                    FROM teabot.main.orders o
+                    JOIN teabot.main.tea_catalog t ON t.product_id = o.product_id
+                    WHERE o.user_id = :user_id
+                    GROUP BY t.subcategory
+                    ORDER BY cnt DESC
+                    LIMIT 3
+                    """,
+                    params={"user_id": internal_user_id},
+                )
+
+                stats = await self.databricks.execute_sql(
+                    """
+                    SELECT AVG(rating) AS avg_rating
+                    FROM teabot.main.orders
+                    WHERE user_id = :user_id AND rating IS NOT NULL
+                    """,
+                    params={"user_id": internal_user_id},
+                )
+
+                context["orders"] = orders
+                context["favorite_categories"] = [f["subcategory"] for f in favorites if f.get("subcategory")]
+                context["average_rating"] = stats[0]["avg_rating"] if stats and stats[0]["avg_rating"] is not None else None
+                return context
+            except Exception as e:
+                logger.warning(f"Failed to get Databricks user context: {e}")
+
+        # Fallback to local DB (optional)
         session = self._get_db_session()
         if session is None:
             return context
-        
+
         try:
-            # This would query user orders from the database
-            # For walking skeleton, return empty context
-            # TODO: Implement when orders table is created
-            pass
+            # Local DB user context not implemented
+            return context
         except Exception as e:
             logger.warning(f"Failed to get user context: {e}")
-        
+
         return context
     
     async def _embed_query_with_breaker(self, query: str) -> Optional[List[float]]:
@@ -166,11 +226,11 @@ class RAGService:
     
     async def _embed_query(self, query: str) -> List[float]:
         """Generate query embedding."""
-        response = await self.databricks.call_model_serving(
-            endpoint_name=self.config.databricks_embed_endpoint,
-            inputs={"instances": [{"text": query}]}
+        embeddings = await self.databricks.embed_texts(
+            texts=[query],
+            endpoint_name=self.config.databricks_embed_endpoint
         )
-        return response["predictions"][0]
+        return embeddings[0]
     
     async def _vector_search_with_breaker(
         self,
@@ -211,19 +271,63 @@ class RAGService:
         if not product_ids:
             return []
         
+        # Prefer Databricks SQL when configured
+        if not self.config.mock_mode and self.config.is_databricks_configured:
+            try:
+                ids_str = ", ".join([f"'{pid}'" for pid in product_ids])
+                rows = await self.databricks.execute_sql(
+                    f"""
+                    SELECT
+                        product_id,
+                        name,
+                        category,
+                        subcategory,
+                        description,
+                        price,
+                        image_url,
+                        link
+                    FROM teabot.main.tea_catalog
+                    WHERE product_id IN ({ids_str})
+                    AND is_active = true
+                    """
+                )
+
+                teas = []
+                for row in rows:
+                    tea_dict = {
+                        "product_id": row.get("product_id"),
+                        "name": row.get("name"),
+                        "category": row.get("category"),
+                        "subcategory": row.get("subcategory"),
+                        "description": (row.get("description") or "")[:300],
+                        "price": row.get("price"),
+                        "image_url": row.get("image_url"),
+                        "link": row.get("link"),
+                    }
+                    tea_dict["relevance_score"] = self._calculate_relevance(
+                        tea_dict, user_context
+                    )
+                    teas.append(tea_dict)
+
+                teas.sort(key=lambda x: x.get("relevance_score", 0), reverse=True)
+                return teas[:limit]
+            except Exception as e:
+                logger.error(f"Error getting tea details from Databricks: {e}")
+
+        # Fallback to local DB
         session = self._get_db_session()
         if session is None:
             return []
-        
+
         try:
             from core.models_teashop import Tea
-            
+
             results = (
                 session.query(Tea)
                 .filter(Tea.product_id.in_(product_ids))
                 .all()
             )
-            
+
             teas = []
             for tea in results:
                 tea_dict = {
@@ -236,17 +340,14 @@ class RAGService:
                     "image_url": tea.image_url,
                     "link": tea.link,
                 }
-                
-                # Boost score if user has ordered similar teas
                 tea_dict["relevance_score"] = self._calculate_relevance(
                     tea_dict, user_context
                 )
                 teas.append(tea_dict)
-            
-            # Sort by relevance and limit
+
             teas.sort(key=lambda x: x.get("relevance_score", 0), reverse=True)
             return teas[:limit]
-            
+
         except Exception as e:
             logger.error(f"Error getting tea details: {e}")
             return []

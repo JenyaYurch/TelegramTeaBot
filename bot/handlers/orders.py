@@ -11,6 +11,7 @@ from telegram.ext import ContextTypes, ConversationHandler, MessageHandler, filt
 from bot.utils.security import InputValidator
 from bot.utils.rate_limiter import rate_limiter
 from bot.config import get_config
+from bot.services.user_service import UserService
 
 logger = logging.getLogger(__name__)
 
@@ -35,7 +36,7 @@ async def my_orders_command(update: Update, context: ContextTypes.DEFAULT_TYPE) 
     
     try:
         # Get orders from database
-        orders = await _get_user_orders(user.id, limit=10)
+        orders = await _get_user_orders(context, user, limit=10)
         
         if not orders:
             await update.message.reply_text(
@@ -214,7 +215,7 @@ async def handle_tea_selection(update: Update, context: ContextTypes.DEFAULT_TYP
     
     # Save order
     try:
-        await _save_order(user.id, selected_tea)
+        await _save_order(context, user, selected_tea)
         
         # Clear matches from context
         context.user_data.pop("add_order_matches", None)
@@ -259,14 +260,19 @@ async def cancel_add_order(update: Update, context: ContextTypes.DEFAULT_TYPE) -
 
 # Helper functions
 
-async def _get_user_orders(user_id: int, limit: int = 10) -> list:
-    """Get user's orders from database."""
-    # For walking skeleton, return from user_data or empty list
-    # TODO: Implement when orders table is created
-    
-    # Mock data for testing
-    # In production, this queries Databricks or PostgreSQL
-    return []
+def _get_user_service(context: ContextTypes.DEFAULT_TYPE) -> UserService:
+    config = get_config()
+    service = context.bot_data.get("user_service")
+    if service is None:
+        service = UserService(config)
+        context.bot_data["user_service"] = service
+    return service
+
+
+async def _get_user_orders(context: ContextTypes.DEFAULT_TYPE, user, limit: int = 10) -> list:
+    """Get user's orders from Databricks."""
+    service = _get_user_service(context)
+    return await service.get_user_orders(user, limit=limit)
 
 
 async def _search_teas_by_name(query: str, limit: int = 5) -> list:
@@ -308,16 +314,10 @@ async def _search_teas_by_name(query: str, limit: int = 5) -> list:
         return []
 
 
-async def _save_order(user_id: int, tea: dict) -> None:
-    """Save order to database."""
-    # For walking skeleton, log the order
-    # TODO: Implement when orders table is created
-    
-    logger.info(
-        f"Order saved: user_id={user_id}, "
-        f"product_id={tea.get('product_id')}, "
-        f"tea_name={tea.get('name')}"
-    )
+async def _save_order(context: ContextTypes.DEFAULT_TYPE, user, tea: dict) -> None:
+    """Save order to Databricks."""
+    service = _get_user_service(context)
+    await service.save_order(user, tea.get("product_id"))
 
 
 def get_add_order_conversation_handler() -> ConversationHandler:

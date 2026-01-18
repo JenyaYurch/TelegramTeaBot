@@ -104,6 +104,53 @@ class DatabricksClient:
             raise DatabricksTimeoutError(f"Timeout calling {endpoint_name}")
         except httpx.HTTPStatusError as e:
             raise DatabricksError(f"HTTP error {e.response.status_code}: {e.response.text}")
+
+    async def embed_texts(
+        self,
+        texts: List[str],
+        endpoint_name: Optional[str] = None
+    ) -> List[List[float]]:
+        """
+        Generate embeddings using Foundation Model API.
+
+        Args:
+            texts: List of input texts
+            endpoint_name: Optional endpoint name (defaults to config)
+
+        Returns:
+            List of embeddings
+        """
+        if self.mock_mode:
+            return [[0.1] * 1024 for _ in texts]
+
+        endpoint = endpoint_name or self.config.databricks_embed_endpoint
+        url = f"{self.host}/api/2.0/serving-endpoints/{endpoint}/invocations"
+
+        payload = {"input": texts}
+
+        try:
+            async with httpx.AsyncClient(timeout=self.timeout) as client:
+                response = await client.post(
+                    url,
+                    headers=self.headers,
+                    json=payload
+                )
+                response.raise_for_status()
+                data = response.json()
+
+                # Foundation Model API returns {"data": [{"embedding": [...]}, ...]}
+                if "data" in data:
+                    return [item["embedding"] for item in data["data"]]
+
+                # Fallback for custom model serving response
+                if "predictions" in data:
+                    return data["predictions"]
+
+                raise DatabricksError(f"Unexpected embedding response: {data}")
+        except httpx.TimeoutException:
+            raise DatabricksTimeoutError("Timeout generating embeddings")
+        except httpx.HTTPStatusError as e:
+            raise DatabricksError(f"HTTP error {e.response.status_code}: {e.response.text}")
     
     @retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=1, min=1, max=10))
     async def query_vector_search(
@@ -147,7 +194,32 @@ class DatabricksClient:
                     json=payload
                 )
                 response.raise_for_status()
-                return response.json()
+                data = response.json()
+
+                # Normalize REST API response to {"results": [...]}
+                if "results" in data:
+                    return data
+
+                result = data.get("result", {})
+                rows = result.get("data_array", [])
+
+                # Determine column names
+                columns = []
+                manifest = data.get("manifest", {})
+                schema = manifest.get("schema", {})
+                if "columns" in schema:
+                    columns = [c.get("name") for c in schema.get("columns", [])]
+                elif "data_columns" in result:
+                    columns = result.get("data_columns", [])
+                if not columns:
+                    columns = payload["columns"]
+
+                normalized = []
+                for row in rows:
+                    row_dict = dict(zip(columns, row))
+                    normalized.append(row_dict)
+
+                return {"results": normalized}
         except httpx.TimeoutException:
             raise DatabricksTimeoutError("Timeout querying vector search")
         except httpx.HTTPStatusError as e:

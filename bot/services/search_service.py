@@ -146,11 +146,11 @@ class SearchService:
         Full RAG pipeline with embeddings and LLM.
         """
         # Step 1: Generate query embedding
-        embed_response = await self.databricks.call_model_serving(
-            endpoint_name=self.config.databricks_embed_endpoint,
-            inputs={"instances": [{"text": query}]}
+        embeddings = await self.databricks.embed_texts(
+            texts=[query],
+            endpoint_name=self.config.databricks_embed_endpoint
         )
-        query_vector = embed_response["predictions"][0]
+        query_vector = embeddings[0]
         
         # Step 2: Vector search
         search_response = await self.databricks.query_vector_search(
@@ -189,21 +189,57 @@ class SearchService:
         limit: int
     ) -> List[Dict]:
         """Fetch tea details by product IDs."""
+        # Prefer Databricks SQL when configured
+        if not self.config.mock_mode and self.config.is_databricks_configured:
+            try:
+                ids_str = ", ".join([f"'{pid}'" for pid in product_ids])
+                rows = await self.databricks.execute_sql(
+                    f"""
+                    SELECT
+                        product_id,
+                        name,
+                        category,
+                        subcategory,
+                        description,
+                        price,
+                        image_url,
+                        link
+                    FROM teabot.main.tea_catalog
+                    WHERE product_id IN ({ids_str})
+                    AND is_active = true
+                    LIMIT {limit}
+                    """
+                )
+                return [
+                    {
+                        "product_id": row.get("product_id"),
+                        "name": row.get("name"),
+                        "category": row.get("category"),
+                        "subcategory": row.get("subcategory"),
+                        "description": (row.get("description") or "")[:300],
+                        "price": row.get("price"),
+                        "image_url": row.get("image_url"),
+                        "link": row.get("link"),
+                    }
+                    for row in rows
+                ]
+            except Exception as e:
+                logger.error(f"Error fetching tea details from Databricks: {e}")
+
         session = self._get_db_session()
-        
         if session is None:
             return []
-        
+
         try:
             from core.models_teashop import Tea
-            
+
             results = (
                 session.query(Tea)
                 .filter(Tea.product_id.in_(product_ids))
                 .limit(limit)
                 .all()
             )
-            
+
             return [
                 {
                     "product_id": tea.product_id,

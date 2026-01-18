@@ -8,6 +8,8 @@ from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import ContextTypes
 
 from bot.utils.rate_limiter import rate_limiter
+from bot.config import get_config
+from bot.services.user_service import UserService
 
 logger = logging.getLogger(__name__)
 
@@ -55,7 +57,7 @@ async def handle_like_callback(update: Update, context: ContextTypes.DEFAULT_TYP
     user_id = query.from_user.id
     
     # Save interaction
-    await _save_interaction(user_id, product_id, "like")
+    await _save_interaction(context, query.from_user, product_id, "like")
     
     # Update button to show it's been clicked
     try:
@@ -98,7 +100,7 @@ async def handle_dislike_callback(update: Update, context: ContextTypes.DEFAULT_
     user_id = query.from_user.id
     
     # Save interaction
-    await _save_interaction(user_id, product_id, "dislike")
+    await _save_interaction(context, query.from_user, product_id, "dislike")
     
     # Update button
     try:
@@ -140,8 +142,8 @@ async def handle_ordered_callback(update: Update, context: ContextTypes.DEFAULT_
     tea_name = _extract_tea_name(query.message)
     
     # Save order
-    await _save_order(user_id, product_id, tea_name)
-    await _save_interaction(user_id, product_id, "order")
+    await _save_order(context, query.from_user, product_id)
+    await _save_interaction(context, query.from_user, product_id, "order")
     
     await query.answer("✅ Добавлено в историю заказов!")
     
@@ -214,7 +216,7 @@ async def handle_rating_callback(update: Update, context: ContextTypes.DEFAULT_T
         return
     
     # Save rating
-    await _save_rating(user_id, product_id, rating)
+    await _save_rating(context, query.from_user, product_id, rating)
     
     # Rating emoji
     stars = "⭐" * rating
@@ -267,7 +269,7 @@ async def handle_order_stats_callback(update: Update, context: ContextTypes.DEFA
     user_id = query.from_user.id
     
     # Get statistics
-    stats = await _get_order_stats(user_id)
+    stats = await _get_order_stats(context, query.from_user)
     
     response = "📊 *Ваша статистика:*\n\n"
     response += f"Всего заказов: {stats.get('total_orders', 0)}\n"
@@ -305,31 +307,48 @@ def _extract_tea_name(message) -> str:
     return "Чай"
 
 
-async def _save_interaction(user_id: int, product_id: str, action: str) -> None:
-    """Save user interaction to database."""
-    # TODO: Implement when interactions table is created
-    logger.info(f"Interaction: user={user_id}, product={product_id}, action={action}")
+def _get_user_service(context: ContextTypes.DEFAULT_TYPE) -> UserService:
+    config = get_config()
+    service = context.bot_data.get("user_service")
+    if service is None:
+        service = UserService(config)
+        context.bot_data["user_service"] = service
+    return service
 
 
-async def _save_order(user_id: int, product_id: str, tea_name: str) -> None:
-    """Save order to database."""
-    # TODO: Implement when orders table is created
-    logger.info(f"Order: user={user_id}, product={product_id}, tea={tea_name}")
+async def _save_interaction(
+    context: ContextTypes.DEFAULT_TYPE,
+    telegram_user,
+    product_id: str,
+    action: str
+) -> None:
+    """Save user interaction to Databricks."""
+    service = _get_user_service(context)
+    await service.save_interaction(telegram_user, product_id, action)
 
 
-async def _save_rating(user_id: int, product_id: str, rating: int) -> None:
-    """Save rating to database."""
-    # TODO: Implement when ratings/feedback table is created
-    logger.info(f"Rating: user={user_id}, product={product_id}, rating={rating}")
+async def _save_order(
+    context: ContextTypes.DEFAULT_TYPE,
+    telegram_user,
+    product_id: str
+) -> None:
+    """Save order to Databricks."""
+    service = _get_user_service(context)
+    await service.save_order(telegram_user, product_id)
 
 
-async def _get_order_stats(user_id: int) -> dict:
+async def _save_rating(
+    context: ContextTypes.DEFAULT_TYPE,
+    telegram_user,
+    product_id: str,
+    rating: int
+) -> None:
+    """Save rating to Databricks."""
+    service = _get_user_service(context)
+    await service.save_rating(telegram_user, product_id, rating)
+
+
+async def _get_order_stats(context: ContextTypes.DEFAULT_TYPE, telegram_user) -> dict:
     """Get order statistics for user."""
-    # TODO: Implement when orders table is created
-    return {
-        "total_orders": 0,
-        "rated_orders": 0,
-        "average_rating": None,
-        "favorite_category": None,
-        "top_rated": None
-    }
+    service = _get_user_service(context)
+    return await service.get_order_stats(telegram_user)
