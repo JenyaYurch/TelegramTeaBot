@@ -290,132 +290,125 @@ print("✅ Vector Search endpoint and index created via UI")
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## 6. Register Embedding Model
-
-# COMMAND ----------
-
-import mlflow
-from mlflow.models.signature import infer_signature
-import pandas as pd
-import numpy as np
-
-# COMMAND ----------
-
-# Define embedding model wrapper
-class EmbeddingModelWrapper(mlflow.pyfunc.PythonModel):
-    """Wrapper for sentence-transformers embedding model."""
-    
-    def load_context(self, context):
-        from sentence_transformers import SentenceTransformer
-        self.model = SentenceTransformer("all-MiniLM-L6-v2")
-    
-    def predict(self, context, model_input):
-        if isinstance(model_input, pd.DataFrame):
-            texts = model_input["text"].tolist()
-        elif isinstance(model_input, dict):
-            texts = model_input.get("text", [])
-            if isinstance(texts, str):
-                texts = [texts]
-        else:
-            texts = list(model_input)
-        
-        embeddings = self.model.encode(texts, convert_to_numpy=True)
-        return embeddings.tolist()
-
-# COMMAND ----------
-
-# Create example input/output for signature
-example_input = pd.DataFrame({"text": ["зелёный чай с жасмином", "пуэр шу"]})
-example_output = [[0.1] * 384, [0.2] * 384]  # 384-dim embeddings
-
-# Log model to MLflow (as artifact only - registration not supported on serverless clusters)
-with mlflow.start_run(run_name="teabot-embedding-model"):
-    mlflow.pyfunc.log_model(
-        artifact_path="embedding_model",
-        python_model=EmbeddingModelWrapper(),
-        pip_requirements=[
-            "sentence-transformers==2.2.2",
-            "torch>=2.0.0"
-        ],
-        input_example=example_input
-    )
-    print(f"✅ Logged model as artifact: {EMBEDDING_MODEL_NAME}")
-    print(f"⚠️  Model registration skipped (not supported on serverless clusters)")
-    print(f"   To register the model, use a supported cluster or the Databricks UI")
-
-# COMMAND ----------
-
-# MAGIC %md
-# MAGIC ## 7. Deploy Model to Serving Endpoint
+# MAGIC ## 6. Embedding Model Setup
 # MAGIC 
-# MAGIC **Note:** Model serving deployment can be done via UI or API.
-# MAGIC The cell below creates the serving endpoint configuration.
+# MAGIC **IMPORTANT:** MLflow operations are NOT supported on serverless clusters.
+# MAGIC 
+# MAGIC ### Option A: Use Foundation Model API (Recommended)
+# MAGIC Instead of deploying a custom embedding model, use Databricks Foundation Model APIs:
+# MAGIC - `databricks-bge-large-en` (1024 dimensions)
+# MAGIC - `databricks-gte-large-en` (1024 dimensions)  
+# MAGIC - Or external: OpenAI `text-embedding-ada-002`
+# MAGIC 
+# MAGIC ### Option B: Deploy Custom Model on ML Cluster
+# MAGIC Run the embedding model registration on an **ML Runtime cluster** (not serverless):
+# MAGIC 1. Create a new cluster with ML Runtime
+# MAGIC 2. Run the code cell below on that cluster
+# MAGIC 3. Register the model to Unity Catalog
 
 # COMMAND ----------
 
-# MAGIC %md
-# MAGIC **Note:** Model serving deployment requires the model to be registered in Unity Catalog.
-# MAGIC Since model registration is not supported on serverless clusters, register manually via UI:
-# MAGIC 
-# MAGIC ### Register Model to Unity Catalog (Required Steps):
-# MAGIC 1. Go to **Experiments** (left sidebar) → Find experiment **teabot-embedding-model**
-# MAGIC 2. Click on the run → Go to **Artifacts** tab
-# MAGIC 3. Select the `embedding_model` artifact
-# MAGIC 4. Click **Register model** button
-# MAGIC 5. Select **Unity Catalog** (not Workspace - legacy is disabled)
-# MAGIC 6. Set catalog: `teabot`, schema: `main`, model name: `teabot-embedding-model`
-# MAGIC    - Full path will be: `teabot.main.teabot-embedding-model`
-# MAGIC 7. Click **Register**
-# MAGIC 
-# MAGIC ### Alternative: Use a supported cluster
-# MAGIC Run the registration code on an ML cluster with Unity Catalog enabled.
-
-# COMMAND ----------
-
-# Get latest model version (only if model is registered in Unity Catalog)
-try:
-    from mlflow.deployments import get_deploy_client
-    client = mlflow.MlflowClient()
-    # Search for Unity Catalog model (catalog.schema.model format)
-    versions = client.search_model_versions(f"name='{UC_MODEL_NAME}'")
-    if versions:
-        latest_version = max([int(v.version) for v in versions])
-        print(f"✅ Model registered in Unity Catalog: {UC_MODEL_NAME}")
-        print(f"✅ Latest model version: {latest_version}")
-        
-        deploy_config = {
-            "name": EMBEDDING_SERVING_ENDPOINT,
-            "config": {
-                "served_entities": [
-                    {
-                        "entity_name": UC_MODEL_NAME,
-                        "entity_version": str(latest_version),
-                        "workload_size": "Small",
-                        "scale_to_zero_enabled": True
-                    }
-                ]
-            }
-        }
-        
-        print("📋 Serving endpoint configuration:")
-        print(f"   Endpoint name: {EMBEDDING_SERVING_ENDPOINT}")
-        print(f"   Model: {UC_MODEL_NAME} v{latest_version}")
-        print(f"   Workload size: Small")
-        print(f"   Scale to zero: Enabled")
-    else:
-        print(f"⚠️  Model '{UC_MODEL_NAME}' is not registered yet in Unity Catalog")
-        print("   Follow the registration steps in the markdown cell above")
-except Exception as e:
-    print(f"⚠️  Could not access Unity Catalog model registry: {e}")
-    print("   This is expected on serverless clusters")
-
+# Print embedding model configuration for reference
+print("=" * 50)
+print("EMBEDDING MODEL CONFIGURATION")
+print("=" * 50)
 print()
-print("📝 To deploy model serving endpoint via UI:")
-print(f"1. First register the model to Unity Catalog as: {UC_MODEL_NAME}")
-print("2. Go to Serving → Create serving endpoint")
-print(f"3. Select model: {UC_MODEL_NAME}")
-print("4. Choose workload size: Small")
-print("5. Enable scale to zero")
+print("Option A: Use Databricks Foundation Model API (Recommended)")
+print("   No custom model needed - use built-in embedding endpoints:")
+print("   • databricks-bge-large-en (1024 dim)")
+print("   • databricks-gte-large-en (1024 dim)")
+print()
+print("Option B: Custom Model (requires ML cluster)")
+print(f"   • Model name: {UC_MODEL_NAME}")
+print("   • Base model: all-MiniLM-L6-v2")
+print("   • Dimensions: 384")
+print()
+print("⚠️  MLflow logging skipped (not supported on serverless clusters)")
+
+# COMMAND ----------
+
+# MAGIC %md
+# MAGIC ### Code for ML Cluster (Option B)
+# MAGIC 
+# MAGIC Copy and run this on an ML Runtime cluster if you need a custom embedding model:
+# MAGIC 
+# MAGIC ```python
+# MAGIC import mlflow
+# MAGIC import pandas as pd
+# MAGIC 
+# MAGIC class EmbeddingModelWrapper(mlflow.pyfunc.PythonModel):
+# MAGIC     def load_context(self, context):
+# MAGIC         from sentence_transformers import SentenceTransformer
+# MAGIC         self.model = SentenceTransformer("all-MiniLM-L6-v2")
+# MAGIC     
+# MAGIC     def predict(self, context, model_input):
+# MAGIC         if isinstance(model_input, pd.DataFrame):
+# MAGIC             texts = model_input["text"].tolist()
+# MAGIC         else:
+# MAGIC             texts = list(model_input)
+# MAGIC         return self.model.encode(texts, convert_to_numpy=True).tolist()
+# MAGIC 
+# MAGIC # Set Unity Catalog as model registry
+# MAGIC mlflow.set_registry_uri("databricks-uc")
+# MAGIC 
+# MAGIC with mlflow.start_run():
+# MAGIC     mlflow.pyfunc.log_model(
+# MAGIC         artifact_path="embedding_model",
+# MAGIC         python_model=EmbeddingModelWrapper(),
+# MAGIC         pip_requirements=["sentence-transformers==2.2.2", "torch>=2.0.0"],
+# MAGIC         input_example=pd.DataFrame({"text": ["test"]}),
+# MAGIC         registered_model_name="teabot.main.teabot-embedding-model"
+# MAGIC     )
+# MAGIC ```
+
+# COMMAND ----------
+
+# MAGIC %md
+# MAGIC ## 7. Embedding Endpoint Options
+# MAGIC 
+# MAGIC ### Option A: Use Foundation Model API (Recommended - No Setup Required)
+# MAGIC 
+# MAGIC Databricks provides built-in embedding endpoints. No model deployment needed:
+# MAGIC 
+# MAGIC ```python
+# MAGIC # Example usage in your code:
+# MAGIC from databricks.sdk import WorkspaceClient
+# MAGIC 
+# MAGIC w = WorkspaceClient()
+# MAGIC response = w.serving_endpoints.query(
+# MAGIC     name="databricks-bge-large-en",
+# MAGIC     input=["Your text to embed"]
+# MAGIC )
+# MAGIC embeddings = response.data[0].embedding  # 1024 dimensions
+# MAGIC ```
+# MAGIC 
+# MAGIC ### Option B: Deploy Custom Model Serving Endpoint
+# MAGIC 
+# MAGIC If you registered a custom model on an ML cluster:
+# MAGIC 1. Go to **Serving** → **Create serving endpoint**
+# MAGIC 2. Select model: `teabot.main.teabot-embedding-model`
+# MAGIC 3. Choose workload size: **Small**
+# MAGIC 4. Enable **Scale to zero**
+
+# COMMAND ----------
+
+# Embedding endpoint configuration
+print("=" * 50)
+print("EMBEDDING ENDPOINT OPTIONS")
+print("=" * 50)
+print()
+print("Option A: Foundation Model API (Recommended)")
+print("   • Endpoint: databricks-bge-large-en")
+print("   • Dimensions: 1024")
+print("   • No deployment required - ready to use!")
+print()
+print("Option B: Custom Model Endpoint")
+print(f"   • Endpoint name: {EMBEDDING_SERVING_ENDPOINT}")
+print(f"   • Model: {UC_MODEL_NAME}")
+print("   • Dimensions: 384")
+print("   • Requires: ML cluster for model registration")
+print()
+print("📝 For this project, we recommend Option A (Foundation Model API)")
 
 # COMMAND ----------
 
@@ -443,14 +436,12 @@ print("🔍 Vector Search:")
 print(f"   • Endpoint: {VECTOR_SEARCH_ENDPOINT}")
 print(f"   • Index: {CATALOG_NAME}.{SCHEMA_NAME}.tea_embeddings_index")
 print()
-print("🤖 Model Serving:")
-print(f"   • Unity Catalog Model: {UC_MODEL_NAME}")
-print(f"   • Endpoint: {EMBEDDING_SERVING_ENDPOINT} (deploy via UI)")
+print("🤖 Embeddings:")
+print("   • Option A: databricks-bge-large-en (Foundation Model API - recommended)")
+print(f"   • Option B: {UC_MODEL_NAME} (requires ML cluster)")
 print()
 print("🎯 Next Steps:")
-print("   1. Register embedding model to Unity Catalog via Experiments UI")
-print("   2. Run 01_parse_catalog notebook to populate tea_catalog")
-print("   3. Run 02_chunk_descriptions notebook to create chunks")
-print("   4. Run 03_generate_embeddings notebook to generate embeddings")
-print("   5. Run 04_sync_vector_index notebook to sync the index")
-print("   6. Deploy embedding model endpoint via Serving UI")
+print("   1. Run 01_parse_catalog notebook to populate tea_catalog")
+print("   2. Run 02_chunk_descriptions notebook to create chunks")
+print("   3. Run 03_generate_embeddings notebook to generate embeddings")
+print("   4. Run 04_sync_vector_index notebook to sync the index")
