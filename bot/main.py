@@ -37,6 +37,7 @@ from bot.handlers import (
     suggest_command,
     my_orders_command,
     get_add_order_conversation_handler,
+    preferences_command,
     handle_callback,
 )
 from bot.exceptions import TeaBotError
@@ -128,6 +129,7 @@ async def post_init(application: Application) -> None:
         ("suggest", "Получить рекомендации"),
         ("my_orders", "История заказов"),
         ("add_order", "Добавить заказ вручную"),
+        ("preferences", "Настроить предпочтения"),
     ]
     
     try:
@@ -188,6 +190,7 @@ def main() -> None:
     application.add_handler(CommandHandler("suggest", suggest_command))
     application.add_handler(CommandHandler("recommend", suggest_command))  # Alias
     application.add_handler(CommandHandler("my_orders", my_orders_command))
+    application.add_handler(CommandHandler("preferences", preferences_command))
     
     # Add conversation handler for /add_order
     application.add_handler(get_add_order_conversation_handler())

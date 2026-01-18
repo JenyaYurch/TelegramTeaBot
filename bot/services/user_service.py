@@ -90,6 +90,57 @@ class UserService:
             return None
         return int(rows[0]["user_id"])
 
+    async def get_preferences(self, telegram_user) -> Dict[str, str]:
+        """Fetch user preferences map."""
+        if self.config.mock_mode or not self.config.is_databricks_configured:
+            return {}
+
+        user_id = await self.get_or_create_user(telegram_user)
+        if not user_id:
+            return {}
+
+        rows = await self.databricks.execute_sql(
+            """
+            SELECT preferences
+            FROM teabot.main.users
+            WHERE user_id = :user_id
+            """,
+            params={"user_id": user_id},
+        )
+        if not rows:
+            return {}
+        return rows[0].get("preferences") or {}
+
+    async def update_preferences(self, telegram_user, preferences: Dict[str, str]) -> None:
+        """Update user preferences map."""
+        if self.config.mock_mode or not self.config.is_databricks_configured:
+            logger.info("Mock preferences update: user=%s prefs=%s", telegram_user.id, preferences)
+            return
+
+        user_id = await self.get_or_create_user(telegram_user)
+        if not user_id:
+            return
+
+        # Build MAP literal for Databricks SQL
+        map_items = []
+        for key, value in preferences.items():
+            safe_key = str(key).replace("'", "''")
+            safe_value = str(value).replace("'", "''")
+            map_items.append(f"'{safe_key}'")
+            map_items.append(f"'{safe_value}'")
+
+        map_literal = "map(" + ", ".join(map_items) + ")" if map_items else "map()"
+
+        await self.databricks.execute_sql(
+            f"""
+            UPDATE teabot.main.users
+            SET preferences = {map_literal},
+                last_active_at = current_timestamp()
+            WHERE user_id = :user_id
+            """,
+            params={"user_id": user_id},
+        )
+
     async def save_interaction(self, telegram_user, product_id: str, action: str) -> None:
         """Save user interaction."""
         if self.config.mock_mode or not self.config.is_databricks_configured:

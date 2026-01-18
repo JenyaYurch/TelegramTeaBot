@@ -194,6 +194,17 @@ class RAGService:
                 context["orders"] = orders
                 context["favorite_categories"] = [f["subcategory"] for f in favorites if f.get("subcategory")]
                 context["average_rating"] = stats[0]["avg_rating"] if stats and stats[0]["avg_rating"] is not None else None
+                # Include stored preferences if present
+                prefs_rows = await self.databricks.execute_sql(
+                    """
+                    SELECT preferences
+                    FROM teabot.main.users
+                    WHERE user_id = :user_id
+                    """,
+                    params={"user_id": internal_user_id},
+                )
+                if prefs_rows and prefs_rows[0].get("preferences"):
+                    context["preferences"] = prefs_rows[0]["preferences"]
                 return context
             except Exception as e:
                 logger.warning(f"Failed to get Databricks user context: {e}")
@@ -419,6 +430,11 @@ class RAGService:
         
         if user_history:
             user_prompt += f"История заказов пользователя:\n{user_history}\n\n"
+
+        prefs = user_context.get("preferences")
+        if prefs:
+            prefs_text = ", ".join([f"{k}={v}" for k, v in prefs.items()])
+            user_prompt += f"Предпочтения пользователя: {prefs_text}\n\n"
         
         user_prompt += "Дай краткую рекомендацию."
         
