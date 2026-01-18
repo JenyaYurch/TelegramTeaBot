@@ -208,11 +208,28 @@ print(f"✅ Generated {len(all_chunks)} chunks in {time.time() - start_time:.1f}
 
 # COMMAND ----------
 
+from pyspark.sql.functions import current_timestamp
+from pyspark.sql.types import (
+    StructType,
+    StructField,
+    StringType,
+    IntegerType,
+)
+
 if not all_chunks:
     print("No chunks to write")
 else:
     chunks_pd = pd.DataFrame(all_chunks)
-    chunks_df = spark.createDataFrame(chunks_pd)
+    # Enforce schema to avoid Delta merge conflicts (e.g., chunk_index type)
+    schema = StructType(
+        [
+            StructField("product_id", StringType(), False),
+            StructField("chunk_index", IntegerType(), False),
+            StructField("chunk_text", StringType(), False),
+            StructField("chunk_type", StringType(), False),
+        ]
+    )
+    chunks_df = spark.createDataFrame(chunks_pd, schema=schema)
 
     # Delete existing chunks for affected products
     product_ids = tea_pd["product_id"].dropna().unique().tolist()
