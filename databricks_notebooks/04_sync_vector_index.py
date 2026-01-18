@@ -30,28 +30,50 @@ print(f"Embedding: {EMBEDDING_ENDPOINT} ({EMBEDDING_DIM}d)")
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## 1. Check Current Index Status
+# MAGIC ## 1. Check Current Index Status (REST API)
 
 # COMMAND ----------
 
-from databricks.vector_search.client import VectorSearchClient
+import requests
 
-vsc = VectorSearchClient()
+ctx = dbutils.notebook.entry_point.getDbutils().notebook().getContext()
+api_url = ctx.apiUrl().get()
+api_token = ctx.apiToken().get()
+
+def _vs_request(method: str, path: str, payload: dict | None = None) -> dict:
+    url = f"{api_url}{path}"
+    headers = {
+        "Authorization": f"Bearer {api_token}",
+        "Content-Type": "application/json",
+    }
+    response = requests.request(method, url, headers=headers, json=payload, timeout=30)
+    if response.status_code >= 400:
+        raise RuntimeError(f"HTTP {response.status_code}: {response.text}")
+    return response.json() if response.text else {}
+
+def get_index_status() -> dict:
+    return _vs_request("GET", f"/api/2.0/vector-search/indexes/{VECTOR_SEARCH_INDEX}")
+
+def sync_index() -> None:
+    _vs_request("POST", f"/api/2.0/vector-search/indexes/{VECTOR_SEARCH_INDEX}/sync")
+
+def query_index(query_vector: list, num_results: int = 5) -> dict:
+    payload = {
+        "query_vector": query_vector,
+        "num_results": num_results,
+        "columns": ["chunk_id", "product_id"],
+    }
+    return _vs_request("POST", f"/api/2.0/vector-search/indexes/{VECTOR_SEARCH_INDEX}/query", payload)
 
 # Get index status
 try:
-    index = vsc.get_index(
-        endpoint_name=VECTOR_SEARCH_ENDPOINT,
-        index_name=VECTOR_SEARCH_INDEX
-    )
-    
+    index = get_index_status()
+    status = index.get("status", {})
     print("📊 Index Status:")
-    print(f"   Name: {index.name}")
-    print(f"   Status: {index.status}")
-    
-    if hasattr(index, 'num_elements'):
-        print(f"   Elements: {index.num_elements}")
-    
+    print(f"   Name: {index.get('name')}")
+    print(f"   Status: {status}")
+    if "num_elements" in index:
+        print(f"   Elements: {index.get('num_elements')}")
 except Exception as e:
     print(f"⚠️ Could not get index status: {e}")
     print("Index may not exist yet. Run 99_setup_infrastructure first.")
@@ -89,13 +111,12 @@ print(f"   Newest: {embedding_stats['newest_embedding']}")
 
 import time
 
-def sync_index_and_wait(index, timeout_seconds=600):
+def sync_index_and_wait(timeout_seconds=600):
     """Trigger index sync and wait for completion."""
     print("🔄 Triggering index sync...")
     
     try:
-        # Trigger sync
-        index.sync()
+        sync_index()
         print("   Sync triggered successfully")
     except Exception as e:
         if "already in progress" in str(e).lower():
@@ -107,23 +128,19 @@ def sync_index_and_wait(index, timeout_seconds=600):
     start_time = time.time()
     while time.time() - start_time < timeout_seconds:
         try:
-            # Refresh index status
-            index = vsc.get_index(
-                endpoint_name=VECTOR_SEARCH_ENDPOINT,
-                index_name=VECTOR_SEARCH_INDEX
-            )
+            index = get_index_status()
+            status = index.get("status", {})
+            state = status.get("detailed_state", status.get("state", "UNKNOWN"))
             
-            status = index.status.get("detailed_state", index.status.get("state", "UNKNOWN"))
-            
-            if status in ["ONLINE", "READY"]:
-                print(f"✅ Index sync complete! Status: {status}")
+            if state in ["ONLINE", "READY"]:
+                print(f"✅ Index sync complete! Status: {state}")
                 return True
-            elif status in ["PROVISIONING", "SYNCING", "PENDING"]:
+            elif state in ["PROVISIONING", "SYNCING", "PENDING"]:
                 elapsed = int(time.time() - start_time)
-                print(f"   Status: {status} (elapsed: {elapsed}s)")
+                print(f"   Status: {state} (elapsed: {elapsed}s)")
                 time.sleep(30)
             else:
-                print(f"⚠️ Unexpected status: {status}")
+                print(f"⚠️ Unexpected status: {state}")
                 time.sleep(30)
                 
         except Exception as e:
@@ -136,7 +153,7 @@ def sync_index_and_wait(index, timeout_seconds=600):
 # COMMAND ----------
 
 # Trigger sync
-sync_result = sync_index_and_wait(index, timeout_seconds=600)
+sync_result = sync_index_and_wait(timeout_seconds=600)
 
 # COMMAND ----------
 
@@ -147,19 +164,11 @@ sync_result = sync_index_and_wait(index, timeout_seconds=600)
 
 # Get updated index info
 try:
-    index = vsc.get_index(
-        endpoint_name=VECTOR_SEARCH_ENDPOINT,
-        index_name=VECTOR_SEARCH_INDEX
-    )
-    
+    index = get_index_status()
     print("📊 Updated Index Status:")
-    print(f"   Status: {index.status}")
-    
-    # Get index description for more details
-    desc = index.describe()
-    if desc:
-        print(f"   Details: {desc}")
-        
+    print(f"   Status: {index.get('status')}")
+    if index:
+        print(f"   Details: {index}")
 except Exception as e:
     print(f"⚠️ Could not verify index: {e}")
 
@@ -188,18 +197,12 @@ print(f"   Embedding dimension: {len(query_embedding)}")
 
 # COMMAND ----------
 
-# Search using the index
+# Search using the index (REST API)
 try:
-    results = index.similarity_search(
-        query_vector=query_embedding,
-        columns=["chunk_id", "product_id"],
-        num_results=5
-    )
-    
+    results = query_index(query_embedding, num_results=5)
     print(f"\n✅ Search Results (top 5):")
     for i, row in enumerate(results.get("result", {}).get("data_array", [])):
         print(f"   {i+1}. Product ID: {row[1]}, Chunk ID: {row[0]}")
-        
 except Exception as e:
     print(f"⚠️ Search test failed: {e}")
     print("This may be expected if index is still syncing")
