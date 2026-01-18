@@ -8,7 +8,7 @@
 # MAGIC 1. Create catalog and schema
 # MAGIC 2. Create Delta tables
 # MAGIC 3. Create Vector Search endpoint and index
-# MAGIC 4. Register embedding model
+# MAGIC 4. Configure embedding settings (using Databricks Foundation Model API)
 
 # COMMAND ----------
 
@@ -21,11 +21,10 @@
 CATALOG_NAME = "teabot"
 SCHEMA_NAME = "main"
 VECTOR_SEARCH_ENDPOINT = "teabot-vs-endpoint"
-EMBEDDING_MODEL_NAME = "teabot-embedding-model"
-EMBEDDING_SERVING_ENDPOINT = "teabot-embed-endpoint"
 
-# Unity Catalog model path (catalog.schema.model_name format)
-UC_MODEL_NAME = f"{CATALOG_NAME}.{SCHEMA_NAME}.{EMBEDDING_MODEL_NAME}"
+# Embedding configuration - using Databricks Foundation Model API
+EMBEDDING_ENDPOINT = "databricks-bge-large-en"
+EMBEDDING_DIMENSION = 1024
 
 # COMMAND ----------
 
@@ -253,7 +252,7 @@ display(spark.sql("SHOW TABLES"))
 # MAGIC **Note:** The Vector Search Python API (`databricks.vector_search`) is not available on serverless clusters.
 # MAGIC Create the endpoint and index via the Databricks UI instead.
 # MAGIC 
-# MAGIC ### Manual Steps Completed:
+# MAGIC ### Manual Steps:
 # MAGIC 1. **Compute** → **Vector Search** → **Create endpoint**
 # MAGIC    - Name: `teabot-vs-endpoint`
 # MAGIC    - Type: Standard
@@ -262,10 +261,10 @@ display(spark.sql("SHOW TABLES"))
 # MAGIC    - Index name: `tea_embeddings_index`
 # MAGIC    - Primary key: `embedding_id`
 # MAGIC    - Embedding column: `embedding`
-# MAGIC    - Embedding dimension: `384`
+# MAGIC    - Embedding dimension: `1024` (databricks-bge-large-en)
 # MAGIC    - Sync mode: Triggered
 # MAGIC 
-# MAGIC ### Created Resources:
+# MAGIC ### Resources:
 # MAGIC - Endpoint: `teabot-vs-endpoint`
 # MAGIC - Index: `teabot.main.tea_embeddings_index`
 
@@ -282,7 +281,7 @@ print(f"Index:             {VECTOR_INDEX_NAME}")
 print(f"Source table:      {CATALOG_NAME}.{SCHEMA_NAME}.tea_embeddings")
 print(f"Primary key:       embedding_id")
 print(f"Embedding column:  embedding")
-print(f"Embedding dim:     384 (all-MiniLM-L6-v2)")
+print(f"Embedding dim:     {EMBEDDING_DIMENSION} ({EMBEDDING_ENDPOINT})")
 print(f"Sync mode:         Triggered (manual)")
 print()
 print("✅ Vector Search endpoint and index created via UI")
@@ -290,88 +289,15 @@ print("✅ Vector Search endpoint and index created via UI")
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## 6. Embedding Model Setup
+# MAGIC ## 6. Embedding Configuration
 # MAGIC 
-# MAGIC **IMPORTANT:** MLflow operations are NOT supported on serverless clusters.
+# MAGIC Using **Databricks Foundation Model API** for embeddings:
+# MAGIC - Endpoint: `databricks-bge-large-en`
+# MAGIC - Dimensions: 1024
+# MAGIC - No custom model deployment required
 # MAGIC 
-# MAGIC ### Option A: Use Foundation Model API (Recommended)
-# MAGIC Instead of deploying a custom embedding model, use Databricks Foundation Model APIs:
-# MAGIC - `databricks-bge-large-en` (1024 dimensions)
-# MAGIC - `databricks-gte-large-en` (1024 dimensions)  
-# MAGIC - Or external: OpenAI `text-embedding-ada-002`
-# MAGIC 
-# MAGIC ### Option B: Deploy Custom Model on ML Cluster
-# MAGIC Run the embedding model registration on an **ML Runtime cluster** (not serverless):
-# MAGIC 1. Create a new cluster with ML Runtime
-# MAGIC 2. Run the code cell below on that cluster
-# MAGIC 3. Register the model to Unity Catalog
-
-# COMMAND ----------
-
-# Print embedding model configuration for reference
-print("=" * 50)
-print("EMBEDDING MODEL CONFIGURATION")
-print("=" * 50)
-print()
-print("Option A: Use Databricks Foundation Model API (Recommended)")
-print("   No custom model needed - use built-in embedding endpoints:")
-print("   • databricks-bge-large-en (1024 dim)")
-print("   • databricks-gte-large-en (1024 dim)")
-print()
-print("Option B: Custom Model (requires ML cluster)")
-print(f"   • Model name: {UC_MODEL_NAME}")
-print("   • Base model: all-MiniLM-L6-v2")
-print("   • Dimensions: 384")
-print()
-print("⚠️  MLflow logging skipped (not supported on serverless clusters)")
-
-# COMMAND ----------
-
-# MAGIC %md
-# MAGIC ### Code for ML Cluster (Option B)
-# MAGIC 
-# MAGIC Copy and run this on an ML Runtime cluster if you need a custom embedding model:
-# MAGIC 
+# MAGIC ### Usage Example:
 # MAGIC ```python
-# MAGIC import mlflow
-# MAGIC import pandas as pd
-# MAGIC 
-# MAGIC class EmbeddingModelWrapper(mlflow.pyfunc.PythonModel):
-# MAGIC     def load_context(self, context):
-# MAGIC         from sentence_transformers import SentenceTransformer
-# MAGIC         self.model = SentenceTransformer("all-MiniLM-L6-v2")
-# MAGIC     
-# MAGIC     def predict(self, context, model_input):
-# MAGIC         if isinstance(model_input, pd.DataFrame):
-# MAGIC             texts = model_input["text"].tolist()
-# MAGIC         else:
-# MAGIC             texts = list(model_input)
-# MAGIC         return self.model.encode(texts, convert_to_numpy=True).tolist()
-# MAGIC 
-# MAGIC # Set Unity Catalog as model registry
-# MAGIC mlflow.set_registry_uri("databricks-uc")
-# MAGIC 
-# MAGIC with mlflow.start_run():
-# MAGIC     mlflow.pyfunc.log_model(
-# MAGIC         artifact_path="embedding_model",
-# MAGIC         python_model=EmbeddingModelWrapper(),
-# MAGIC         pip_requirements=["sentence-transformers==2.2.2", "torch>=2.0.0"],
-# MAGIC         input_example=pd.DataFrame({"text": ["test"]}),
-# MAGIC         registered_model_name="teabot.main.teabot-embedding-model"
-# MAGIC     )
-# MAGIC ```
-
-# COMMAND ----------
-
-# MAGIC %md
-# MAGIC ## 7. Embedding Endpoint Options
-# MAGIC 
-# MAGIC ### Option A: Use Foundation Model API (Recommended - No Setup Required)
-# MAGIC 
-# MAGIC Databricks provides built-in embedding endpoints. No model deployment needed:
-# MAGIC 
-# MAGIC ```python
-# MAGIC # Example usage in your code:
 # MAGIC from databricks.sdk import WorkspaceClient
 # MAGIC 
 # MAGIC w = WorkspaceClient()
@@ -381,39 +307,24 @@ print("⚠️  MLflow logging skipped (not supported on serverless clusters)")
 # MAGIC )
 # MAGIC embeddings = response.data[0].embedding  # 1024 dimensions
 # MAGIC ```
-# MAGIC 
-# MAGIC ### Option B: Deploy Custom Model Serving Endpoint
-# MAGIC 
-# MAGIC If you registered a custom model on an ML cluster:
-# MAGIC 1. Go to **Serving** → **Create serving endpoint**
-# MAGIC 2. Select model: `teabot.main.teabot-embedding-model`
-# MAGIC 3. Choose workload size: **Small**
-# MAGIC 4. Enable **Scale to zero**
 
 # COMMAND ----------
 
-# Embedding endpoint configuration
+# Embedding configuration
 print("=" * 50)
-print("EMBEDDING ENDPOINT OPTIONS")
+print("EMBEDDING CONFIGURATION")
 print("=" * 50)
 print()
-print("Option A: Foundation Model API (Recommended)")
-print("   • Endpoint: databricks-bge-large-en")
-print("   • Dimensions: 1024")
-print("   • No deployment required - ready to use!")
+print(f"Endpoint:    {EMBEDDING_ENDPOINT}")
+print(f"Dimensions:  {EMBEDDING_DIMENSION}")
+print("Provider:    Databricks Foundation Model API")
 print()
-print("Option B: Custom Model Endpoint")
-print(f"   • Endpoint name: {EMBEDDING_SERVING_ENDPOINT}")
-print(f"   • Model: {UC_MODEL_NAME}")
-print("   • Dimensions: 384")
-print("   • Requires: ML cluster for model registration")
-print()
-print("📝 For this project, we recommend Option A (Foundation Model API)")
+print("✅ No custom model deployment required - ready to use!")
 
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## 8. Summary
+# MAGIC ## 7. Summary
 
 # COMMAND ----------
 
@@ -437,8 +348,8 @@ print(f"   • Endpoint: {VECTOR_SEARCH_ENDPOINT}")
 print(f"   • Index: {CATALOG_NAME}.{SCHEMA_NAME}.tea_embeddings_index")
 print()
 print("🤖 Embeddings:")
-print("   • Option A: databricks-bge-large-en (Foundation Model API - recommended)")
-print(f"   • Option B: {UC_MODEL_NAME} (requires ML cluster)")
+print(f"   • Endpoint: {EMBEDDING_ENDPOINT}")
+print(f"   • Dimensions: {EMBEDDING_DIMENSION}")
 print()
 print("🎯 Next Steps:")
 print("   1. Run 01_parse_catalog notebook to populate tea_catalog")
