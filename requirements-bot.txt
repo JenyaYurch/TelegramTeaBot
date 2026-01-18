@@ -1,0 +1,26 @@
+# TeaBot - Telegram Bot Dependencies
+# Walking Skeleton v0.1
+# Minimal dependencies - NO heavy ML libraries
+
+# Telegram
+python-telegram-bot==20.7
+
+# HTTP client for Databricks API
+httpx==0.25.2
+
+# Async SQLite (for future fallback cache)
+aiosqlite==0.19.0
+
+# Environment variables
+python-dotenv==1.0.0
+
+# Retry logic
+tenacity==8.2.3
+
+# Database (using existing PostgreSQL)
+sqlalchemy>=2.0.0
+psycopg2-binary>=2.9.0
+
+# Testing (dev only)
+pytest==7.4.0
+pytest-asyncio==0.21.0

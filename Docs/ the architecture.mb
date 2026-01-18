@@ -1,0 +1,52 @@
+This documentation outlines the architecture, implementation, and operationalisation of a **Retrieval-Augmented Generation (RAG)** project within the **Databricks Data Intelligence Platform**.
+
+### 1. Environments and Dependencies
+
+To develop and deploy a production-grade RAG system, the following environment configurations and tools are required:
+
+*   **Compute Environment:** Use a Databricks cluster with a Machine Learning runtime, such as **15.4.x-cpu-ml-scala2.12** or higher, which comes pre-installed with many essential ML libraries.
+*   **Data Governance & Storage:** **Unity Catalog** is essential for centrally governing and securing data and AI assets, including Delta tables, volumes, and registered models. **Delta Lake** should be used as the storage layer to support data quality, transactions, and scaling.
+*   **Core Libraries:**
+    *   **`databricks-vectorsearch`**: For managing and querying vector indexes.
+    *   **`mlflow`**: For end-to-end lifecycle management, experiment tracking, and evaluation.
+    *   **`langchain`**: To orchestrate the RAG workflow, including chains and agentic logic.
+    *   **`transformers`** and **`huggingface-hub`**: For accessing and pipeline-testing language models.
+*   **Helper Libraries for Data Prep:**
+    *   **`unstructured`**: For ingesting and preprocessing various document formats like PDFs and HTML.
+    *   **`pytesseract`**: Required for **OCR (Optical Character Recognition)** when extracting text from scanned image files.
+    *   **`tiktoken`** and **`textstat`**: Used for computing token counts and readability metrics during monitoring.
+
+### 2. Implementation Plan
+
+A comprehensive RAG implementation follows a structured six-step workflow:
+
+#### Step 1: Data Ingestion and Preparation
+**Ingest documents** (e.g., PDFs, HTML) from **Unity Catalog Volumes**. Clean the data by removing extraneous content such as watermarks, headers, and footers. Implement **PII masking** using regex-based patterns to redact sensitive information like phone numbers or credit card details before indexing.
+
+#### Step 2: Chunking and Embedding
+Slicing documents into **manageable chunks** is critical to fit within the LLM's **context window**. Use **context-aware chunking** (dividing by paragraphs or sections) rather than arbitrary token counts to preserve semantic meaning. Calculate numerical **embeddings** for these chunks using a model like **BGE-Large** through the **Foundation Models API**.
+
+#### Step 3: Vector Search Index Creation
+Store the processed chunks and embeddings in a Delta table with **Change Data Feed** enabled. Create a **Mosaic AI Vector Search index** (specifically a **Delta Sync Index**) that automatically synchronises with the underlying Delta table. This allows for real-time **approximate nearest neighbour (ANN)** searches.
+
+#### Step 4: LLM Chain Development
+Assemble the components into a **LangChain Retrieval QA chain**. This chain handles:
+1.  Converting user queries to embeddings using the **exact same model** used for indexing.
+2.  Retrieving relevant documents from the vector index.
+3.  Injecting these documents into a **System Prompt** template.
+4.  Invoking a generative LLM (e.g., **DBRX Instruct** or **Llama 3**) for the final response.
+
+#### Step 5: Offline Evaluation
+Before deployment, evaluate the chain's performance using **MLflow's Evaluate API**. Use an **LLM-as-a-Judge** (typically a powerful model like GPT-4 or DBRX Instruct) to assess unstructured outputs. Key metrics to prioritise include **Faithfulness** (factual accuracy relative to context) and **Answer Relevancy**.
+
+#### Step 6: Deployment and Monitoring
+Deploy the finalised chain as a REST API endpoint using **Databricks Model Serving**. Enable **Inference Tables** to automatically capture every request and response for future debugging and fine-tuning. Use **Lakehouse Monitoring** to track system health, drift, and data quality statistics over time.
+
+### 3. Best Practices
+
+*   **Retrieval Quality:** Approximately **80% of RAG issues** stem from retrieval or data quality rather than the LLM. Use **re-ranking** techniques (e.g., FlashRank) to prioritise the most relevant documents in the retrieved set.
+*   **Model Selection:** For high-accuracy code generation or reasoning, use **DBRX Instruct**. For sensitive data that cannot leave your environment, prioritise high-quality **open-source models** like **Llama 2 70B** hosted on-premises.
+*   **Cost Management:** Use **smaller models** for simple tasks like summarisation and reserve larger models for complex reasoning. For lower throughput applications, use **pay-per-token** pricing rather than provisioned throughput to minimise hardware costs.
+*   **Governance:** Register all models in **Unity Catalog** to manage access permissions, maintain full data lineage, and track model versions using aliases like **@champion**.
+*   **Prompt Safety:** Implement **Guardrails** within your system prompt (e.g., "Do not make things up") or use specialised models like **Llama Guard** to filter toxic or harmful inputs and outputs.
+*   **Context Window Awareness:** Be aware of the **"lost-in-the-middle"** phenomenon, where LLMs may overlook information in the centre of long contexts. Ensure chunk sizes and the number of retrieved documents are optimised to keep the prompt concise.

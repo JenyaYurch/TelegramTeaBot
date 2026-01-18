@@ -1,0 +1,28 @@
+# =============================================================================
+# Databricks Notebook Dependencies
+# =============================================================================
+# Use these in Databricks notebooks with: %pip install -r requirements-databricks.txt
+
+# Embedding model
+sentence-transformers==2.2.2
+torch>=2.0.0
+
+# Web scraping
+requests>=2.31.0
+beautifulsoup4>=4.12.0
+lxml>=4.9.0
+
+# Data processing
+pandas>=2.0.0
+numpy>=1.24.0
+
+# Databricks SDK
+databricks-sdk>=0.12.0
+databricks-vectorsearch>=0.21.0
+
+# MLflow for model registry
+mlflow>=2.8.0
+
+# Utilities
+tenacity>=8.2.0
+tqdm>=4.66.0

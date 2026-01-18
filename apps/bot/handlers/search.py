@@ -66,19 +66,20 @@ def enrich_results(session, results: List[Tuple[int, float]]):
 	)
 	enriched = []
 	for cid, pid, chunk, name, cat, subcat, image_url, link in rows:
-		enriched.append(
-			{
-				"chunk_id": cid,
-				"product_id": pid,
-				"score": round(by_id.get(cid, 0.0), 4),
-				"name": name,
-				"category": cat,
-				"subcategory": subcat,
-				"image_url": image_url,
-				"link": link,
-				"preview": (chunk or "")[:200].replace("\n", " ") + ("..." if chunk and len(chunk) > 200 else ""),
-			}
-		)
+		if cat == "Чай":
+			enriched.append(
+				{
+					"chunk_id": cid,
+					"product_id": pid,
+					"score": round(by_id.get(cid, 0.0), 4),
+					"name": name,
+					"category": cat,
+					"subcategory": subcat,
+					"image_url": image_url,
+					"link": link,
+					"preview": (chunk or "")[:200].replace("\n", " ") + ("..." if chunk and len(chunk) > 200 else ""),
+				}
+			)
 	enriched.sort(key=lambda x: x["score"], reverse=True)
 	return enriched
 
