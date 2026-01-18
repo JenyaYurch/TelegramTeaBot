@@ -325,7 +325,7 @@ class EmbeddingModelWrapper(mlflow.pyfunc.PythonModel):
 example_input = pd.DataFrame({"text": ["зелёный чай с жасмином", "пуэр шу"]})
 example_output = [[0.1] * 384, [0.2] * 384]  # 384-dim embeddings
 
-# Log model to MLflow
+# Log model to MLflow (as artifact only - registration not supported on serverless clusters)
 with mlflow.start_run(run_name="teabot-embedding-model"):
     mlflow.pyfunc.log_model(
         artifact_path="embedding_model",
@@ -334,10 +334,11 @@ with mlflow.start_run(run_name="teabot-embedding-model"):
             "sentence-transformers==2.2.2",
             "torch>=2.0.0"
         ],
-        input_example=example_input,
-        registered_model_name=EMBEDDING_MODEL_NAME
+        input_example=example_input
     )
-    print(f"✅ Registered model: {EMBEDDING_MODEL_NAME}")
+    print(f"✅ Logged model as artifact: {EMBEDDING_MODEL_NAME}")
+    print(f"⚠️  Model registration skipped (not supported on serverless clusters)")
+    print(f"   To register the model, use a supported cluster or the Databricks UI")
 
 # COMMAND ----------
 
@@ -349,45 +350,61 @@ with mlflow.start_run(run_name="teabot-embedding-model"):
 
 # COMMAND ----------
 
-from mlflow.deployments import get_deploy_client
-
-# Get latest model version
-client = mlflow.MlflowClient()
-versions = client.search_model_versions(f"name='{EMBEDDING_MODEL_NAME}'")
-latest_version = max([int(v.version) for v in versions])
-
-print(f"Latest model version: {latest_version}")
+# MAGIC %md
+# MAGIC **Note:** Model serving deployment requires the model to be registered in Unity Catalog.
+# MAGIC Since model registration is not supported on serverless clusters, you have two options:
+# MAGIC 
+# MAGIC 1. **Register the model manually via UI:**
+# MAGIC    - Go to **Models** → **Register Model**
+# MAGIC    - Select the run from MLflow Experiments
+# MAGIC    - Register as `{EMBEDDING_MODEL_NAME}`
+# MAGIC 
+# MAGIC 2. **Use a supported cluster** (ML cluster with Unity Catalog) to run the registration step.
 
 # COMMAND ----------
 
-# Deploy to Model Serving (if not already deployed)
-# Note: This may require the serving endpoint to be created via UI first on Free Edition
-
-deploy_config = {
-    "name": EMBEDDING_SERVING_ENDPOINT,
-    "config": {
-        "served_entities": [
-            {
-                "entity_name": EMBEDDING_MODEL_NAME,
-                "entity_version": str(latest_version),
-                "workload_size": "Small",
-                "scale_to_zero_enabled": True
+# Get latest model version (only if model is registered)
+try:
+    from mlflow.deployments import get_deploy_client
+    client = mlflow.MlflowClient()
+    versions = client.search_model_versions(f"name='{EMBEDDING_MODEL_NAME}'")
+    if versions:
+        latest_version = max([int(v.version) for v in versions])
+        print(f"✅ Latest model version: {latest_version}")
+        
+        deploy_config = {
+            "name": EMBEDDING_SERVING_ENDPOINT,
+            "config": {
+                "served_entities": [
+                    {
+                        "entity_name": EMBEDDING_MODEL_NAME,
+                        "entity_version": str(latest_version),
+                        "workload_size": "Small",
+                        "scale_to_zero_enabled": True
+                    }
+                ]
             }
-        ]
-    }
-}
+        }
+        
+        print("📋 Serving endpoint configuration:")
+        print(f"   Endpoint name: {EMBEDDING_SERVING_ENDPOINT}")
+        print(f"   Model: {EMBEDDING_MODEL_NAME} v{latest_version}")
+        print(f"   Workload size: Small")
+        print(f"   Scale to zero: Enabled")
+    else:
+        print(f"⚠️  Model '{EMBEDDING_MODEL_NAME}' is not registered yet")
+        print("   Register the model via UI or use a supported cluster")
+except Exception as e:
+    print(f"⚠️  Could not access model registry: {e}")
+    print("   This is expected on serverless clusters")
 
-print("📋 Serving endpoint configuration:")
-print(f"   Endpoint name: {EMBEDDING_SERVING_ENDPOINT}")
-print(f"   Model: {EMBEDDING_MODEL_NAME} v{latest_version}")
-print(f"   Workload size: Small")
-print(f"   Scale to zero: Enabled")
 print()
-print("To deploy via UI:")
-print("1. Go to Serving → Create serving endpoint")
-print("2. Select model: teabot-embedding-model")
-print("3. Choose workload size: Small")
-print("4. Enable scale to zero")
+print("📝 To deploy via UI:")
+print("1. Register the model first (if not already registered)")
+print("2. Go to Serving → Create serving endpoint")
+print("3. Select model: teabot-embedding-model")
+print("4. Choose workload size: Small")
+print("5. Enable scale to zero")
 
 # COMMAND ----------
 
