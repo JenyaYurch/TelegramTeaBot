@@ -24,6 +24,9 @@ VECTOR_SEARCH_ENDPOINT = "teabot-vs-endpoint"
 EMBEDDING_MODEL_NAME = "teabot-embedding-model"
 EMBEDDING_SERVING_ENDPOINT = "teabot-embed-endpoint"
 
+# Unity Catalog model path (catalog.schema.model_name format)
+UC_MODEL_NAME = f"{CATALOG_NAME}.{SCHEMA_NAME}.{EMBEDDING_MODEL_NAME}"
+
 # COMMAND ----------
 
 # MAGIC %md
@@ -352,24 +355,32 @@ with mlflow.start_run(run_name="teabot-embedding-model"):
 
 # MAGIC %md
 # MAGIC **Note:** Model serving deployment requires the model to be registered in Unity Catalog.
-# MAGIC Since model registration is not supported on serverless clusters, you have two options:
+# MAGIC Since model registration is not supported on serverless clusters, register manually via UI:
 # MAGIC 
-# MAGIC 1. **Register the model manually via UI:**
-# MAGIC    - Go to **Models** → **Register Model**
-# MAGIC    - Select the run from MLflow Experiments
-# MAGIC    - Register as `{EMBEDDING_MODEL_NAME}`
+# MAGIC ### Register Model to Unity Catalog (Required Steps):
+# MAGIC 1. Go to **Experiments** (left sidebar) → Find experiment **teabot-embedding-model**
+# MAGIC 2. Click on the run → Go to **Artifacts** tab
+# MAGIC 3. Select the `embedding_model` artifact
+# MAGIC 4. Click **Register model** button
+# MAGIC 5. Select **Unity Catalog** (not Workspace - legacy is disabled)
+# MAGIC 6. Set catalog: `teabot`, schema: `main`, model name: `teabot-embedding-model`
+# MAGIC    - Full path will be: `teabot.main.teabot-embedding-model`
+# MAGIC 7. Click **Register**
 # MAGIC 
-# MAGIC 2. **Use a supported cluster** (ML cluster with Unity Catalog) to run the registration step.
+# MAGIC ### Alternative: Use a supported cluster
+# MAGIC Run the registration code on an ML cluster with Unity Catalog enabled.
 
 # COMMAND ----------
 
-# Get latest model version (only if model is registered)
+# Get latest model version (only if model is registered in Unity Catalog)
 try:
     from mlflow.deployments import get_deploy_client
     client = mlflow.MlflowClient()
-    versions = client.search_model_versions(f"name='{EMBEDDING_MODEL_NAME}'")
+    # Search for Unity Catalog model (catalog.schema.model format)
+    versions = client.search_model_versions(f"name='{UC_MODEL_NAME}'")
     if versions:
         latest_version = max([int(v.version) for v in versions])
+        print(f"✅ Model registered in Unity Catalog: {UC_MODEL_NAME}")
         print(f"✅ Latest model version: {latest_version}")
         
         deploy_config = {
@@ -377,7 +388,7 @@ try:
             "config": {
                 "served_entities": [
                     {
-                        "entity_name": EMBEDDING_MODEL_NAME,
+                        "entity_name": UC_MODEL_NAME,
                         "entity_version": str(latest_version),
                         "workload_size": "Small",
                         "scale_to_zero_enabled": True
@@ -388,21 +399,21 @@ try:
         
         print("📋 Serving endpoint configuration:")
         print(f"   Endpoint name: {EMBEDDING_SERVING_ENDPOINT}")
-        print(f"   Model: {EMBEDDING_MODEL_NAME} v{latest_version}")
+        print(f"   Model: {UC_MODEL_NAME} v{latest_version}")
         print(f"   Workload size: Small")
         print(f"   Scale to zero: Enabled")
     else:
-        print(f"⚠️  Model '{EMBEDDING_MODEL_NAME}' is not registered yet")
-        print("   Register the model via UI or use a supported cluster")
+        print(f"⚠️  Model '{UC_MODEL_NAME}' is not registered yet in Unity Catalog")
+        print("   Follow the registration steps in the markdown cell above")
 except Exception as e:
-    print(f"⚠️  Could not access model registry: {e}")
+    print(f"⚠️  Could not access Unity Catalog model registry: {e}")
     print("   This is expected on serverless clusters")
 
 print()
-print("📝 To deploy via UI:")
-print("1. Register the model first (if not already registered)")
+print("📝 To deploy model serving endpoint via UI:")
+print(f"1. First register the model to Unity Catalog as: {UC_MODEL_NAME}")
 print("2. Go to Serving → Create serving endpoint")
-print("3. Select model: teabot-embedding-model")
+print(f"3. Select model: {UC_MODEL_NAME}")
 print("4. Choose workload size: Small")
 print("5. Enable scale to zero")
 
@@ -433,12 +444,13 @@ print(f"   • Endpoint: {VECTOR_SEARCH_ENDPOINT}")
 print(f"   • Index: {CATALOG_NAME}.{SCHEMA_NAME}.tea_embeddings_index")
 print()
 print("🤖 Model Serving:")
-print(f"   • Model: {EMBEDDING_MODEL_NAME}")
+print(f"   • Unity Catalog Model: {UC_MODEL_NAME}")
 print(f"   • Endpoint: {EMBEDDING_SERVING_ENDPOINT} (deploy via UI)")
 print()
 print("🎯 Next Steps:")
-print("   1. Run 01_parse_catalog notebook to populate tea_catalog")
-print("   2. Run 02_chunk_descriptions notebook to create chunks")
-print("   3. Run 03_generate_embeddings notebook to generate embeddings")
-print("   4. Run 04_sync_vector_index notebook to sync the index")
-print("   5. Deploy embedding model endpoint via Serving UI")
+print("   1. Register embedding model to Unity Catalog via Experiments UI")
+print("   2. Run 01_parse_catalog notebook to populate tea_catalog")
+print("   3. Run 02_chunk_descriptions notebook to create chunks")
+print("   4. Run 03_generate_embeddings notebook to generate embeddings")
+print("   5. Run 04_sync_vector_index notebook to sync the index")
+print("   6. Deploy embedding model endpoint via Serving UI")
