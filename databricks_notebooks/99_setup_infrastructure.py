@@ -104,6 +104,7 @@ print("✅ Created table: tea_chunks")
 # COMMAND ----------
 
 # Tea Embeddings: Vector embeddings for similarity search
+# Note: Change Data Feed is required for Vector Search index
 spark.sql("""
 CREATE TABLE IF NOT EXISTS tea_embeddings (
     embedding_id BIGINT GENERATED ALWAYS AS IDENTITY,
@@ -116,6 +117,7 @@ CREATE TABLE IF NOT EXISTS tea_embeddings (
     CONSTRAINT tea_embeddings_chunk_fk FOREIGN KEY (chunk_id) REFERENCES tea_chunks(chunk_id)
 )
 USING DELTA
+TBLPROPERTIES ('delta.enableChangeDataFeed' = 'true')
 """)
 print("✅ Created table: tea_embeddings")
 
@@ -125,7 +127,7 @@ print("✅ Created table: tea_embeddings")
 spark.sql("""
 CREATE TABLE IF NOT EXISTS users (
     user_id BIGINT GENERATED ALWAYS AS IDENTITY,
-    telegram_id STRING UNIQUE NOT NULL,
+    telegram_id STRING NOT NULL,
     username STRING,
     first_name STRING,
     last_name STRING,
@@ -243,86 +245,44 @@ display(spark.sql("SHOW TABLES"))
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## 4. Create Vector Search Endpoint and Index
-
-# COMMAND ----------
-
-from databricks.vector_search.client import VectorSearchClient
-
-vsc = VectorSearchClient()
-
-# Create Vector Search endpoint (Free Edition: 1 endpoint allowed)
-try:
-    vsc.create_endpoint(
-        name=VECTOR_SEARCH_ENDPOINT,
-        endpoint_type="STANDARD"
-    )
-    print(f"✅ Created Vector Search endpoint: {VECTOR_SEARCH_ENDPOINT}")
-except Exception as e:
-    if "already exists" in str(e).lower():
-        print(f"ℹ️ Vector Search endpoint '{VECTOR_SEARCH_ENDPOINT}' already exists")
-    else:
-        print(f"⚠️ Error creating endpoint: {e}")
-
-# COMMAND ----------
-
-# Wait for endpoint to be ready
-import time
-
-def wait_for_endpoint(endpoint_name, timeout=300):
-    """Wait for Vector Search endpoint to be ready."""
-    start_time = time.time()
-    while time.time() - start_time < timeout:
-        try:
-            endpoint = vsc.get_endpoint(endpoint_name)
-            status = endpoint.get("endpoint_status", {}).get("state")
-            if status == "ONLINE":
-                return True
-            print(f"Endpoint status: {status}, waiting...")
-            time.sleep(30)
-        except Exception as e:
-            print(f"Checking endpoint: {e}")
-            time.sleep(10)
-    return False
-
-if wait_for_endpoint(VECTOR_SEARCH_ENDPOINT):
-    print(f"✅ Endpoint {VECTOR_SEARCH_ENDPOINT} is online")
-else:
-    print(f"⚠️ Endpoint not ready after timeout")
-
-# COMMAND ----------
-
-# MAGIC %md
-# MAGIC ## 5. Create Vector Search Index
+# MAGIC ## 4. Vector Search Endpoint and Index (Manual Setup)
 # MAGIC 
-# MAGIC **Note:** The index will be created but won't have data until embeddings are generated.
+# MAGIC **Note:** The Vector Search Python API (`databricks.vector_search`) is not available on serverless clusters.
+# MAGIC Create the endpoint and index via the Databricks UI instead.
+# MAGIC 
+# MAGIC ### Manual Steps Completed:
+# MAGIC 1. **Compute** → **Vector Search** → **Create endpoint**
+# MAGIC    - Name: `teabot-vs-endpoint`
+# MAGIC    - Type: Standard
+# MAGIC 2. Wait for endpoint status to become **ONLINE**
+# MAGIC 3. **Catalog** → `teabot.main.tea_embeddings` → **Create vector search index**
+# MAGIC    - Index name: `tea_embeddings_index`
+# MAGIC    - Primary key: `embedding_id`
+# MAGIC    - Embedding column: `embedding`
+# MAGIC    - Embedding dimension: `384`
+# MAGIC    - Sync mode: Triggered
+# MAGIC 
+# MAGIC ### Created Resources:
+# MAGIC - Endpoint: `teabot-vs-endpoint`
+# MAGIC - Index: `teabot.main.tea_embeddings_index`
 
 # COMMAND ----------
 
-# Create Vector Search index from Delta table
-index_name = f"{CATALOG_NAME}.{SCHEMA_NAME}.tea_embeddings_index"
-source_table = f"{CATALOG_NAME}.{SCHEMA_NAME}.tea_embeddings"
+# Vector Search configuration (for reference in other notebooks)
+VECTOR_INDEX_NAME = f"{CATALOG_NAME}.{SCHEMA_NAME}.tea_embeddings_index"
 
-try:
-    vsc.create_delta_sync_index(
-        endpoint_name=VECTOR_SEARCH_ENDPOINT,
-        index_name=index_name,
-        source_table_name=source_table,
-        pipeline_type="TRIGGERED",  # Manual sync
-        primary_key="embedding_id",
-        embedding_dimension=384,  # all-MiniLM-L6-v2 dimension
-        embedding_vector_column="embedding",
-        columns_to_sync=[
-            "chunk_id",
-            "product_id"
-        ]
-    )
-    print(f"✅ Created Vector Search index: {index_name}")
-except Exception as e:
-    if "already exists" in str(e).lower():
-        print(f"ℹ️ Vector Search index '{index_name}' already exists")
-    else:
-        print(f"⚠️ Error creating index: {e}")
+print("=" * 50)
+print("VECTOR SEARCH CONFIGURATION")
+print("=" * 50)
+print(f"Endpoint:          {VECTOR_SEARCH_ENDPOINT}")
+print(f"Index:             {VECTOR_INDEX_NAME}")
+print(f"Source table:      {CATALOG_NAME}.{SCHEMA_NAME}.tea_embeddings")
+print(f"Primary key:       embedding_id")
+print(f"Embedding column:  embedding")
+print(f"Embedding dim:     384 (all-MiniLM-L6-v2)")
+print(f"Sync mode:         Triggered (manual)")
+print()
+print("✅ Vector Search endpoint and index created via UI")
 
 # COMMAND ----------
 
