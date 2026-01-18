@@ -64,7 +64,7 @@ CREATE TABLE IF NOT EXISTS tea_catalog (
     subcategory STRING,
     description STRING,
     price DECIMAL(10, 2),
-    currency STRING DEFAULT 'BYN',
+    currency STRING,
     packaging STRING,
     weight STRING,
     image_url STRING,
@@ -72,10 +72,10 @@ CREATE TABLE IF NOT EXISTS tea_catalog (
     flavor_tags ARRAY<STRING>,
     strength_level INT,
     origin STRING,
-    is_active BOOLEAN DEFAULT true,
+    is_active BOOLEAN,
     content_hash STRING,
-    created_at TIMESTAMP DEFAULT current_timestamp(),
-    updated_at TIMESTAMP DEFAULT current_timestamp(),
+    created_at TIMESTAMP,
+    updated_at TIMESTAMP,
     CONSTRAINT tea_catalog_pk PRIMARY KEY (product_id)
 )
 USING DELTA
@@ -92,8 +92,8 @@ CREATE TABLE IF NOT EXISTS tea_chunks (
     product_id STRING NOT NULL,
     chunk_index INT NOT NULL,
     chunk_text STRING NOT NULL,
-    chunk_type STRING DEFAULT 'description',
-    created_at TIMESTAMP DEFAULT current_timestamp(),
+    chunk_type STRING,
+    created_at TIMESTAMP,
     CONSTRAINT tea_chunks_pk PRIMARY KEY (chunk_id),
     CONSTRAINT tea_chunks_product_fk FOREIGN KEY (product_id) REFERENCES tea_catalog(product_id)
 )
@@ -110,8 +110,8 @@ CREATE TABLE IF NOT EXISTS tea_embeddings (
     chunk_id BIGINT NOT NULL,
     product_id STRING NOT NULL,
     embedding ARRAY<FLOAT> NOT NULL,
-    model_name STRING DEFAULT 'all-MiniLM-L6-v2',
-    created_at TIMESTAMP DEFAULT current_timestamp(),
+    model_name STRING,
+    created_at TIMESTAMP,
     CONSTRAINT tea_embeddings_pk PRIMARY KEY (embedding_id),
     CONSTRAINT tea_embeddings_chunk_fk FOREIGN KEY (chunk_id) REFERENCES tea_chunks(chunk_id)
 )
@@ -129,9 +129,9 @@ CREATE TABLE IF NOT EXISTS users (
     username STRING,
     first_name STRING,
     last_name STRING,
-    language_code STRING DEFAULT 'ru',
+    language_code STRING,
     preferences MAP<STRING, STRING>,
-    created_at TIMESTAMP DEFAULT current_timestamp(),
+    created_at TIMESTAMP,
     last_active_at TIMESTAMP,
     CONSTRAINT users_pk PRIMARY KEY (user_id)
 )
@@ -147,9 +147,9 @@ CREATE TABLE IF NOT EXISTS orders (
     order_id BIGINT GENERATED ALWAYS AS IDENTITY,
     user_id BIGINT NOT NULL,
     product_id STRING NOT NULL,
-    quantity INT DEFAULT 1,
+    quantity INT,
     rating INT,
-    ordered_at TIMESTAMP DEFAULT current_timestamp(),
+    ordered_at TIMESTAMP,
     rated_at TIMESTAMP,
     CONSTRAINT orders_pk PRIMARY KEY (order_id),
     CONSTRAINT orders_user_fk FOREIGN KEY (user_id) REFERENCES users(user_id),
@@ -168,7 +168,7 @@ CREATE TABLE IF NOT EXISTS interactions (
     user_id BIGINT NOT NULL,
     product_id STRING NOT NULL,
     action STRING NOT NULL,
-    created_at TIMESTAMP DEFAULT current_timestamp(),
+    created_at TIMESTAMP,
     CONSTRAINT interactions_pk PRIMARY KEY (interaction_id),
     CONSTRAINT interactions_user_fk FOREIGN KEY (user_id) REFERENCES users(user_id)
 )
@@ -187,7 +187,7 @@ CREATE TABLE IF NOT EXISTS feedback (
     recommendation_id STRING,
     rating INT,
     comment STRING,
-    created_at TIMESTAMP DEFAULT current_timestamp(),
+    created_at TIMESTAMP,
     CONSTRAINT feedback_pk PRIMARY KEY (feedback_id),
     CONSTRAINT feedback_user_fk FOREIGN KEY (user_id) REFERENCES users(user_id)
 )
@@ -208,7 +208,7 @@ CREATE TABLE IF NOT EXISTS recommendation_log (
     retrieved_products ARRAY<STRING>,
     llm_response STRING,
     response_time_ms INT,
-    created_at TIMESTAMP DEFAULT current_timestamp(),
+    created_at TIMESTAMP,
     CONSTRAINT recommendation_log_pk PRIMARY KEY (log_id)
 )
 USING DELTA
