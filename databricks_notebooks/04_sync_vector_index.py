@@ -135,7 +135,14 @@ def sync_index_and_wait(timeout_seconds=600):
             if state in ["ONLINE", "READY"]:
                 print(f"✅ Index sync complete! Status: {state}")
                 return True
-            elif state in ["PROVISIONING", "SYNCING", "PENDING"]:
+            elif state in [
+                "PROVISIONING",
+                "SYNCING",
+                "PENDING",
+                "ONLINE_UPDATING_PIPELINE_RESOURCES",
+                "ONLINE_TRIGGERED_UPDATE",
+                "ONLINE_NO_PENDING_UPDATE",
+            ]:
                 elapsed = int(time.time() - start_time)
                 print(f"   Status: {state} (elapsed: {elapsed}s)")
                 time.sleep(30)
