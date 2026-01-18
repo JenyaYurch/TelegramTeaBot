@@ -2,7 +2,9 @@
 # MAGIC %md
 # MAGIC # Generate Embeddings for Tea Chunks
 # MAGIC 
-# MAGIC Generates vector embeddings for tea descriptions using sentence-transformers.
+# MAGIC Generates vector embeddings for tea descriptions using **Databricks Foundation Model API**.
+# MAGIC 
+# MAGIC **Model:** `databricks-bge-large-en` (1024 dimensions)
 # MAGIC 
 # MAGIC **Schedule:** Run after 02_chunk_descriptions or when new products are added.
 
@@ -16,62 +18,55 @@
 # Configuration
 CATALOG_NAME = "teabot"
 SCHEMA_NAME = "main"
-MODEL_NAME = "all-MiniLM-L6-v2"
-BATCH_SIZE = 32
-EMBEDDING_DIM = 384
+
+# Embedding configuration - using Databricks Foundation Model API
+EMBEDDING_ENDPOINT = "databricks-bge-large-en"
+EMBEDDING_DIM = 1024
+BATCH_SIZE = 20  # API batch size
 
 # Use catalog and schema
 spark.sql(f"USE CATALOG {CATALOG_NAME}")
 spark.sql(f"USE SCHEMA {SCHEMA_NAME}")
 
-# COMMAND ----------
-
-# MAGIC %md
-# MAGIC ## 1. Install Dependencies
-
-# COMMAND ----------
-
-# MAGIC %pip install sentence-transformers==2.2.2 torch --quiet
-
-# COMMAND ----------
-
-dbutils.library.restartPython()
-
-# COMMAND ----------
-
-# Re-import after restart
-CATALOG_NAME = "teabot"
-SCHEMA_NAME = "main"
-MODEL_NAME = "all-MiniLM-L6-v2"
-BATCH_SIZE = 32
-EMBEDDING_DIM = 384
-
-spark.sql(f"USE CATALOG {CATALOG_NAME}")
-spark.sql(f"USE SCHEMA {SCHEMA_NAME}")
+print(f"✅ Configuration loaded")
+print(f"   Catalog: {CATALOG_NAME}.{SCHEMA_NAME}")
+print(f"   Embedding endpoint: {EMBEDDING_ENDPOINT}")
+print(f"   Embedding dimension: {EMBEDDING_DIM}")
 
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## 2. Load Embedding Model
+# MAGIC ## 1. Setup Databricks SDK
 
 # COMMAND ----------
 
-from sentence_transformers import SentenceTransformer
-import torch
+from databricks.sdk import WorkspaceClient
+from typing import List
+import time
 
-# Check for GPU
-device = "cuda" if torch.cuda.is_available() else "cpu"
-print(f"Using device: {device}")
+# Initialize Databricks client
+w = WorkspaceClient()
 
-# Load model
-model = SentenceTransformer(MODEL_NAME, device=device)
-print(f"✅ Loaded model: {MODEL_NAME}")
-print(f"   Embedding dimension: {model.get_sentence_embedding_dimension()}")
+print("✅ Databricks SDK initialized")
+
+# COMMAND ----------
+
+# Test embedding endpoint
+test_response = w.serving_endpoints.query(
+    name=EMBEDDING_ENDPOINT,
+    input=["тест"]
+)
+
+test_dim = len(test_response.data[0].embedding)
+print(f"✅ Embedding endpoint working")
+print(f"   Test dimension: {test_dim}")
+
+assert test_dim == EMBEDDING_DIM, f"Expected {EMBEDDING_DIM}, got {test_dim}"
 
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## 3. Find Chunks Without Embeddings
+# MAGIC ## 2. Find Chunks Without Embeddings
 
 # COMMAND ----------
 
@@ -103,24 +98,19 @@ display(chunks_df.limit(10))
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## 4. Generate Embeddings in Batches
+# MAGIC ## 3. Generate Embeddings in Batches
 
 # COMMAND ----------
 
 import pandas as pd
-import numpy as np
-from typing import List
-import time
 
 def generate_embeddings_batch(texts: List[str]) -> List[List[float]]:
-    """Generate embeddings for a batch of texts."""
-    embeddings = model.encode(
-        texts, 
-        convert_to_numpy=True,
-        show_progress_bar=False,
-        normalize_embeddings=True  # L2 normalize for cosine similarity
+    """Generate embeddings using Databricks Foundation Model API."""
+    response = w.serving_endpoints.query(
+        name=EMBEDDING_ENDPOINT,
+        input=texts
     )
-    return embeddings.tolist()
+    return [item.embedding for item in response.data]
 
 # COMMAND ----------
 
@@ -131,28 +121,44 @@ print(f"Processing {len(chunks_pd)} chunks...")
 # Generate embeddings in batches
 all_embeddings = []
 start_time = time.time()
+errors = []
 
 for i in range(0, len(chunks_pd), BATCH_SIZE):
     batch = chunks_pd.iloc[i:i+BATCH_SIZE]
     texts = batch['chunk_text'].tolist()
     
-    # Generate embeddings
-    batch_embeddings = generate_embeddings_batch(texts)
-    all_embeddings.extend(batch_embeddings)
+    try:
+        # Generate embeddings via API
+        batch_embeddings = generate_embeddings_batch(texts)
+        all_embeddings.extend(batch_embeddings)
+    except Exception as e:
+        print(f"⚠️ Error at batch {i}: {e}")
+        errors.append((i, str(e)))
+        # Add empty embeddings for failed batch
+        all_embeddings.extend([[0.0] * EMBEDDING_DIM] * len(texts))
     
     # Progress
     processed = min(i + BATCH_SIZE, len(chunks_pd))
     elapsed = time.time() - start_time
     rate = processed / elapsed if elapsed > 0 else 0
-    print(f"Processed {processed}/{len(chunks_pd)} chunks ({rate:.1f} chunks/sec)")
+    
+    # Print every 5 batches
+    if (i // BATCH_SIZE) % 5 == 0 or processed == len(chunks_pd):
+        print(f"Processed {processed}/{len(chunks_pd)} chunks ({rate:.1f} chunks/sec)")
+    
+    # Small delay to avoid rate limiting
+    time.sleep(0.1)
 
 print(f"\n✅ Generated {len(all_embeddings)} embeddings in {time.time() - start_time:.1f}s")
+
+if errors:
+    print(f"⚠️ {len(errors)} batches had errors")
 
 # COMMAND ----------
 
 # Add embeddings to dataframe
 chunks_pd['embedding'] = all_embeddings
-chunks_pd['model_name'] = MODEL_NAME
+chunks_pd['model_name'] = EMBEDDING_ENDPOINT
 
 # Verify embedding dimensions
 sample_dim = len(chunks_pd.iloc[0]['embedding'])
@@ -162,7 +168,7 @@ assert sample_dim == EMBEDDING_DIM, f"Expected {EMBEDDING_DIM}, got {sample_dim}
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## 5. Save Embeddings to Delta Table
+# MAGIC ## 4. Save Embeddings to Delta Table
 
 # COMMAND ----------
 
@@ -203,7 +209,7 @@ print(f"✅ Inserted {new_count} new embeddings into tea_embeddings")
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## 6. Verify Data
+# MAGIC ## 5. Verify Data
 
 # COMMAND ----------
 
@@ -236,47 +242,59 @@ else:
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## 7. Sample Similarity Search (Test)
+# MAGIC ## 6. Test Similarity Search
 
 # COMMAND ----------
 
 # Test similarity search with a sample query
 test_query = "зелёный чай с жасмином"
-query_embedding = model.encode(test_query, normalize_embeddings=True).tolist()
 
-# Convert to SQL-friendly format
-embedding_str = "[" + ",".join([str(x) for x in query_embedding]) + "]"
+# Generate query embedding
+query_response = w.serving_endpoints.query(
+    name=EMBEDDING_ENDPOINT,
+    input=[test_query]
+)
+query_embedding = query_response.data[0].embedding
 
-# Find similar teas (manual cosine similarity since index may not be synced yet)
-# Note: This is for testing only; production should use Vector Search API
+print(f"Query: '{test_query}'")
+print(f"Embedding dimension: {len(query_embedding)}")
+
+# COMMAND ----------
+
+# Find similar teas (preview - actual search will use Vector Search index)
 similar_teas = spark.sql(f"""
     SELECT 
         e.product_id,
         t.name,
         t.subcategory,
-        e.embedding
+        t.price
     FROM tea_embeddings e
     JOIN tea_catalog t ON e.product_id = t.product_id
+    WHERE t.is_active = true
     LIMIT 10
 """)
 
+print("\n📋 Sample teas with embeddings:")
 display(similar_teas)
 
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## 8. Summary
+# MAGIC ## 7. Summary
 
 # COMMAND ----------
+
+elapsed_time = time.time() - start_time
 
 print("=" * 60)
 print("EMBEDDING GENERATION COMPLETE")
 print("=" * 60)
 print()
 print(f"📊 Processed: {len(chunks_pd)} chunks")
-print(f"🤖 Model: {MODEL_NAME}")
+print(f"🤖 Model: {EMBEDDING_ENDPOINT}")
 print(f"📐 Dimension: {EMBEDDING_DIM}")
-print(f"⏱️ Time: {time.time() - start_time:.1f}s")
+print(f"⏱️ Time: {elapsed_time:.1f}s")
+print(f"📈 Rate: {len(chunks_pd) / elapsed_time:.1f} chunks/sec")
 print()
 print("🎯 Next Steps:")
 print("   1. Run 04_sync_vector_index notebook to sync embeddings to Vector Search")

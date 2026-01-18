@@ -290,9 +290,9 @@ class DatabricksClient:
         """Return mock embedding response."""
         logger.debug(f"Mock model serving call: {endpoint_name}")
         
-        # Return mock 384-dimensional embedding (all-MiniLM-L6-v2 size)
+        # Return mock 1024-dimensional embedding (databricks-bge-large-en size)
         num_inputs = len(inputs.get("instances", [{"text": ""}]))
-        mock_embeddings = [[0.1] * 384 for _ in range(num_inputs)]
+        mock_embeddings = [[0.1] * 1024 for _ in range(num_inputs)]
         
         return {"predictions": mock_embeddings}
     

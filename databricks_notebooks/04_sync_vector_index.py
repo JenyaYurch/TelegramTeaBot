@@ -19,8 +19,13 @@ SCHEMA_NAME = "main"
 VECTOR_SEARCH_ENDPOINT = "teabot-vs-endpoint"
 VECTOR_SEARCH_INDEX = f"{CATALOG_NAME}.{SCHEMA_NAME}.tea_embeddings_index"
 
+# Embedding configuration
+EMBEDDING_ENDPOINT = "databricks-bge-large-en"
+EMBEDDING_DIM = 1024
+
 print(f"Index: {VECTOR_SEARCH_INDEX}")
 print(f"Endpoint: {VECTOR_SEARCH_ENDPOINT}")
+print(f"Embedding: {EMBEDDING_ENDPOINT} ({EMBEDDING_DIM}d)")
 
 # COMMAND ----------
 
@@ -168,12 +173,18 @@ except Exception as e:
 # Test query
 test_query = "зелёный чай с жасмином"
 
-# Generate query embedding
-from sentence_transformers import SentenceTransformer
-model = SentenceTransformer("all-MiniLM-L6-v2")
-query_embedding = model.encode(test_query, normalize_embeddings=True).tolist()
+# Generate query embedding using Databricks Foundation Model API
+from databricks.sdk import WorkspaceClient
+w = WorkspaceClient()
+
+response = w.serving_endpoints.query(
+    name=EMBEDDING_ENDPOINT,
+    input=[test_query]
+)
+query_embedding = response.data[0].embedding
 
 print(f"🔍 Testing search with query: '{test_query}'")
+print(f"   Embedding dimension: {len(query_embedding)}")
 
 # COMMAND ----------
 

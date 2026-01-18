@@ -43,7 +43,7 @@ class Config:
     databricks_warehouse_id: Optional[str] = None
     
     # Databricks Endpoints
-    databricks_embed_endpoint: str = "teabot-embed-endpoint"
+    databricks_embed_endpoint: str = "databricks-bge-large-en"
     databricks_vs_endpoint: str = "teabot-vs-endpoint"
     databricks_vs_index: str = "teabot.main.tea_embeddings_index"
     databricks_llm_endpoint: str = "databricks-dbrx-instruct"
